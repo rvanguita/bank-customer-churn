@@ -55,14 +55,14 @@ With the definition of the columns to be used and the proper data preprocessing,
 
 ![](assets/img/11.png)
 
-With the DataFrame data prepared, the classification models CatBoost, LightGBM, and XGBoost were applied. For each model, a simplified optimization of their hyperparameters was performed, as more detailed adjustments or deeper searches resulted in overfitting and worsened the validation parameters. The table below presents the results of the analysis, where each model was evaluated using data splitting into training and test sets with the train_test_split function, as well as cross-validation with the KFold function. The table is sorted in descending order based on the Log Loss metric.
+With the DataFrame data prepared, the classification models CatBoost, LightGBM, and XGBoost were applied. For each model, a simplified optimization of their hyperparameters was performed, as more detailed adjustments or deeper searches resulted in overfitting and worsened the validation parameters. Each model was evaluated by splitting the data into training and test sets with the train_test_split function, as well as by cross-validation with the KFold function. The table below shows the 5-fold cross-validation results of the tuned models reported in `main.ipynb`, sorted by Log Loss (lowest first). Precision, recall and F1 are macro averages: each class weighs the same, so the minority churn class counts as much as the majority.
 
 
-| Model        | Accuracy | Precision | Recall | F1 Score | ROC AUC | Matthews Corrcoef  | Cohen Kappa | Log Loss |
-|:-------------|:--------:|:---------:|:------:|:--------:|:-------:|:------------------:|:-----------:|:--------:|
-| cross_xgb    |  86.57   |   85.75   |  86.57 |  85.43   |  86.81  |        0.54        |     0.53    |  33.21   |
-| cross_cb     |  86.59   |   85.78   |  86.59 |  85.44   |  86.95  |        0.54        |     0.53    |  32.95   |
-| cross_lgb    |  86.12   |   85.17   |  86.12 |  84.98   |  85.91  |        0.53        |     0.51    |  34.31   |
+| Model    | Accuracy | Precision (macro) | Recall (macro) | F1 (macro) | ROC AUC | Matthews Corrcoef | Cohen Kappa | Log Loss |
+|:---------|:--------:|:-----------------:|:--------------:|:----------:|:-------:|:-----------------:|:-----------:|:--------:|
+| CatBoost |  86.50   |       82.83       |     71.77      |   75.26    |  88.15  |       0.53        |    0.51     |  32.34   |
+| XGBoost  |  87.15   |       83.44       |     73.64      |   76.99    |  87.73  |       0.56        |    0.54     |  32.40   |
+| LightGBM |  83.95   |       75.35       |     78.03      |   76.52    |  86.67  |       0.53        |    0.53     |  37.98   |
 
 
 None of the evaluated models demonstrated clear superiority across all aspects. However, when considering the metric values exclusively, the CatBoost model stands out as the most logical choice, mainly due to its superior performance in ROC AUC and Log Loss.
@@ -72,14 +72,14 @@ Despite this, CatBoost's execution time was approximately five times longer than
 
 With the selected model, the simulation was carried out using the test dataset. Below, the confusion matrix and the ROC curve are presented, along with a table containing the system's validation metric results.
 
-The results indicate that applying this method to the proposed problem yields consistent performance, with standout metrics such as Accuracy, Precision, Recall, F1 Score, and ROC AUC, all with values close to 90%. The ROC curve also highlights the model’s strong discriminative capability.
+On the test set, the model reaches an accuracy of 89.95% and a ROC AUC of 92.95%, and the ROC curve highlights its strong discriminative capability. The macro-averaged recall is lower (78.08%): as the confusion matrix shows, 58.5% of the customers who churned were flagged, while 97.6% of those who stayed were classified correctly.
 
 Additionally, the Matthews Correlation Coefficient (MCC) and Cohen’s Kappa metrics presented values above 0.6, reinforcing the robustness of the model in evaluating both balanced and imbalanced classifications. Finally, the Log Loss metric showed a very low value, indicating high confidence in the model’s predictions.
 
 
-| Accuracy | Precision | Recall | F1 Score | ROC AUC | Matthews Corrcoef | Cohen Kappa | Log Loss |
-|:--------:|:---------:|:------:|:--------:|:-------:|:-----------------:|:-----------:|:--------:|
-|  90.43   |   90.16   |  90.43 |   89.75  |  93.63  |       0.67        |     0.66    |  24.91   |
+| Accuracy | Precision (macro) | Recall (macro) | F1 (macro) | ROC AUC | Matthews Corrcoef | Cohen Kappa | Log Loss |
+|:--------:|:-----------------:|:--------------:|:----------:|:-------:|:-----------------:|:-----------:|:--------:|
+|  89.95   |       88.20       |     78.08      |   81.79    |  92.95  |       0.66        |    0.64     |  26.59   |
 
 
 ![](assets/img/7.png)
