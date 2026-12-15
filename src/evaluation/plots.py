@@ -126,12 +126,24 @@ class ClassificationVisualizer:
         if num_classes == 1:
             sns.histplot(probabilities, bins=20, kde=True, ax=ax, stat="density")
             self._style_axis(ax, "Probability Distribution", "Predicted Probability", "Density")
+        elif num_classes == 2:
+            # Positive-class probability split by each sample's true class. Drawing both
+            # probability columns over every sample only gives two mirror-image curves.
+            classes = np.unique(self.true_labels)
+            palette = sns.color_palette("tab10", len(classes))
+            for color, cls in zip(palette, classes):
+                sns.kdeplot(probabilities[self.true_labels == cls, 1], ax=ax, label=f'Class {cls}',
+                            linewidth=2, color=color, cut=0)
+            self._style_axis(ax, "Predicted Probability by True Class",
+                             f"Predicted Probability of Class {classes[-1]}", "Density")
+            ax.legend(title="True class", title_fontsize=11, fontsize=12)
         else:
+            # One curve per probability column, over every sample.
             palette = sns.color_palette("tab10", num_classes)
             for i in range(num_classes):
-                sns.kdeplot(probabilities[:, i], ax=ax, label=f'Class {i}', linewidth=2, color=palette[i])
-            self._style_axis(ax, "Probability Distribution by Class", "Predicted Probability", "Density")
-            ax.legend(title="Classes", title_fontsize=11, fontsize=12)
+                sns.kdeplot(probabilities[:, i], ax=ax, label=f'Class {i}', linewidth=2, color=palette[i], cut=0)
+            self._style_axis(ax, "Predicted Probability of Each Class", "Predicted Probability", "Density")
+            ax.legend(title="Probability of", title_fontsize=11, fontsize=12)
 
     def plot_calibration_curve(self, ax: plt.Axes, n_bins: int = 10) -> None:
         num_classes = len(np.unique(self.true_labels))
