@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
-from tqdm.notebook import tqdm
-from typing import Tuple, Union
+from tqdm.auto import tqdm
+from typing import Dict, List, Tuple, Union
 
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.metrics import (
@@ -10,15 +10,7 @@ from sklearn.metrics import (
     cohen_kappa_score, brier_score_loss
 )
 from sklearn.preprocessing import label_binarize
-import mlflow
-from mlflow.models.signature import infer_signature
 
-
-
-from sklearn.metrics import (
-    roc_curve, confusion_matrix, ConfusionMatrixDisplay,
-    RocCurveDisplay
-)
 
 class ClassifierMetricsEvaluator:
     def __init__(self, model):
@@ -67,70 +59,86 @@ class ClassifierMetricsEvaluator:
         return results
     
     
-    def evaluate_fit(self, X: Union[pd.DataFrame, np.ndarray], y: Union[pd.Series, np.ndarray], predict_proba: bool = True):
-        X, y = self._validate_inputs(X, y)
-        self.model.fit(X, y)
-        y_pred = self.model.predict(X)
+    def evaluate_fit(
+        self,
+        X_train: Union[pd.DataFrame, np.ndarray],
+        y_train: Union[pd.Series, np.ndarray],
+        X_test: Union[pd.DataFrame, np.ndarray],
+        y_test: Union[pd.Series, np.ndarray],
+        predict_proba: bool = True
+    ):
+        """Fits the model on the training rows and measures it on the test rows only."""
+        X_train, y_train = self._validate_inputs(X_train, y_train)
+        X_test, y_test = self._validate_inputs(X_test, y_test)
 
-        n_classes = len(np.unique(y))
+        y_pred, y_proba = self._fit_predict(X_train, y_train, X_test, len(np.unique(y_train)), predict_proba)
+
+        metrics = self._compute_metrics(y_test, y_pred, y_proba)
+        final_metrics = {k: round(v, 6) for k, v in metrics.items() if not np.isnan(v)}
+        return final_metrics, X_test, y_test, y_pred, y_proba
+
+
+    def _fit_predict(self, X_train, y_train, X_test, n_classes: int, predict_proba: bool):
+        self.model.fit(X_train, y_train)
+        y_pred = self.model.predict(X_test)
+
         if predict_proba and hasattr(self.model, "predict_proba"):
-            y_proba = self.model.predict_proba(X)
+            y_proba = self.model.predict_proba(X_test)
         else:
-            y_proba = np.zeros((len(y), n_classes), dtype=float)
+            y_proba = np.zeros((len(X_test), n_classes), dtype=float)
 
-        metrics = self._compute_metrics(y, y_pred, y_proba)
-        final_metrics = {
-            k: round(float(np.nanmean(v)), 6)
-            for k, v in metrics.items()
-            if not np.isnan(np.nanmean(v))
-        }
-        return final_metrics, X, y, y_pred, y_proba
+        return y_pred, y_proba
+
+
+    def measure_folds(self, X: pd.DataFrame, y: np.ndarray, n_splits: int = 5, predict_proba: bool = True):
+        """Refits the model in each stratified fold and measures it on the part left out.
+
+        Returns one dictionary of metrics per fold, then the held-out rows, labels,
+        predictions and probabilities, each as a list with one entry per fold.
+        """
+        X, y = self._validate_inputs(X, y)
+        cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
+        n_classes = len(np.unique(y))
+
+        fold_metrics, X_tests, y_trues, y_preds, y_probas = [], [], [], [], []
+
+        for train_idx, test_idx in tqdm(cv.split(X, y), total=n_splits, desc="Cross-validation"):
+            X_test, y_test = X.iloc[test_idx], y[test_idx]
+            y_pred, y_proba = self._fit_predict(X.iloc[train_idx], y[train_idx], X_test, n_classes, predict_proba)
+
+            fold_metrics.append(self._compute_metrics(y_test, y_pred, y_proba))
+            X_tests.append(X_test)
+            y_trues.append(y_test)
+            y_preds.append(y_pred)
+            y_probas.append(y_proba)
+
+        return fold_metrics, X_tests, y_trues, y_preds, y_probas
+
+
+    @staticmethod
+    def summarize_folds(fold_metrics: List[Dict[str, float]]) -> Dict[str, float]:
+        """Mean of each metric over the folds, plus its sample standard deviation as `<metric>_std`."""
+        folds = pd.DataFrame(fold_metrics)
+        means, stds = folds.mean(), folds.std(ddof=1)
+
+        summary = {}
+        for metric in folds.columns:
+            if not np.isnan(means[metric]):
+                summary[metric] = round(float(means[metric]), 6)
+                summary[f"{metric}_std"] = round(float(stds[metric]), 6)
+        return summary
 
 
     def cross_validate(
         self, X: Union[pd.DataFrame, np.ndarray], y: Union[pd.Series, np.ndarray], n_splits: int = 5, predict_proba: bool = True
     ):
-        X, y = self._validate_inputs(X, y)
-        cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
-        
-
-        n_classes = len(np.unique(y))
-        aggregate_metrics = {
-            k: [] for k in ["accuracy", "precision_macro", "recall_macro", "f1_macro", "roc_auc",
-                            "matthews_corrcoef", "cohen_kappa", "brier_score", "log_loss"]
-        }
-
-        X_tests, y_trues, y_preds, y_probas = [], [], [], []
-
-        for fold_idx, (train_idx, test_idx) in enumerate(tqdm(cv.split(X, y), total=n_splits, desc="Cross-validation")):
-            X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
-            y_train, y_test = y[train_idx], y[test_idx]
-
-            self.model.fit(X_train, y_train)
-            y_pred = self.model.predict(X_test)
-
-            if predict_proba and hasattr(self.model, "predict_proba"):
-                y_proba = self.model.predict_proba(X_test)
-            else:
-                y_proba = np.zeros((len(X_test), n_classes), dtype=float)
-
-            X_tests.append(X_test.to_numpy())
-            y_trues.extend(y_test)
-            y_preds.extend(y_pred)
-            y_probas.append(y_proba)
-
-            fold_metrics = self._compute_metrics(y_test, y_pred, y_proba)
-            for metric, value in fold_metrics.items():
-                aggregate_metrics[metric].append(value)
-
-        # final_metrics = pd.DataFrame([{k: round(np.mean(v), 2) for k, v in aggregate_metrics.items()}])
-        final_metrics = {k.replace(" ", "_").lower(): round(float(np.mean(v)), 2) for k, v in aggregate_metrics.items()}
+        fold_metrics, X_tests, y_trues, y_preds, y_probas = self.measure_folds(X, y, n_splits, predict_proba)
 
         return (
-            final_metrics,
+            self.summarize_folds(fold_metrics),
             np.vstack(X_tests),
-            np.array(y_trues),
-            np.array(y_preds),
+            np.concatenate(y_trues),
+            np.concatenate(y_preds),
             np.vstack(y_probas)
         )
         
@@ -160,60 +168,27 @@ class ClassifierMetricsEvaluator:
         mlflow=None,
         experiment_name: str = "default"
     ):
-        X, y = self._validate_inputs(X, y)
-        cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
-
-        n_classes = len(np.unique(y))
-        aggregate_metrics = {
-            k: [] for k in [
-                "accuracy", "precision_macro", "recall_macro", "f1_macro", "roc_auc",
-                "matthews_corrcoef", "cohen_kappa", "brier_score", "log_loss"
-            ]
-        }
-
-        X_tests, y_trues, y_preds, y_probas = [], [], [], []
+        """Cross-validates inside an MLflow run and logs the mean and standard deviation of the folds."""
+        from mlflow.models.signature import infer_signature
 
         mlflow.set_experiment(experiment_name)
-        model_name = str(self.model).split('(')[0]
-        
-        
+        estimator = self.model.steps[-1][1] if hasattr(self.model, "steps") else self.model
+        model_name = type(estimator).__name__
+
         with mlflow.start_run(run_name=model_name):
-            for fold_idx, (train_idx, test_idx) in enumerate(tqdm(cv.split(X, y), total=n_splits, desc="Cross-validation")):
-                X_train, X_test = _subset(X, train_idx), _subset(X, test_idx)
-                y_train, y_test = _subset(y, train_idx), _subset(y, test_idx)
-
-                self.model.fit(X_train, y_train)
-                y_pred = self.model.predict(X_test)
-
-                if predict_proba and hasattr(self.model, "predict_proba"):
-                    y_proba = self.model.predict_proba(X_test)
-                else:
-                    y_proba = np.zeros((len(X_test), n_classes), dtype=float)
-
-                X_tests.append(X_test.to_numpy())
-                y_trues.extend(y_test)
-                y_preds.extend(y_pred)
-                y_probas.append(y_proba)
-
-            fold_metrics = self._compute_metrics(y_test, y_pred, y_proba)
-            for metric, value in fold_metrics.items():
-                aggregate_metrics[metric].append(value)
-
-            final_metrics = {
-                k: round(float(np.nanmean(v)), 6)
-                for k, v in aggregate_metrics.items()
-                if not np.isnan(np.nanmean(v))
-            }
+            fold_metrics, X_tests, y_trues, y_preds, y_probas = self.measure_folds(X, y, n_splits, predict_proba)
+            final_metrics = self.summarize_folds(fold_metrics)
 
             mlflow.log_metrics(final_metrics)
 
-            X_example = pd.DataFrame(X_tests[0], columns=X.columns)
+            X_example = X_tests[-1]
             signature = infer_signature(X_example, self.model.predict(X_example))
             
             mlflow.set_tag("estimator", model_name)
             
             mlflow.sklearn.log_model(
                 sk_model=self.model,
+                serialization_format="cloudpickle",
                 artifact_path=model_name,
                 signature=signature,
                 input_example=X_example
@@ -223,11 +198,7 @@ class ClassifierMetricsEvaluator:
         return (
             final_metrics,
             np.vstack(X_tests),
-            np.array(y_trues),
-            np.array(y_preds),
+            np.concatenate(y_trues),
+            np.concatenate(y_preds),
             np.vstack(y_probas)
         )
-
-
-def _subset(data, idx):
-    return data.iloc[idx] if hasattr(data, "iloc") else data[idx]
