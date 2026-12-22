@@ -95,10 +95,10 @@ CatBoost takes longer to train than XGBoost, but the two take about the same tim
 
 Two notes on these numbers:
 
-- **They replace earlier ones.** A previous version of this README reported the selected model on the same rows it had been trained on, which inflated the results. All the numbers in this section were measured again.
-- **The test may still be slightly optimistic.** The hyperparameters came from an earlier search that used all 10,000 rows, test rows included.
+- **They replace earlier ones.** A previous version of this README reported the selected model on the same rows it had been trained on, which inflated the results. Its cross-validation table also came from the last of the five folds only. All the numbers in this section were measured again.
+- **They may still be slightly optimistic.** The hyperparameters came from an earlier search that used all 10,000 rows, test rows included.
 
-To reproduce them, run `python scripts/evaluate.py`. It writes every metric, fold, and time to [`results/metrics.json`](results/metrics.json).
+To reproduce them, run `python scripts/evaluate.py`. It writes every metric, fold, and time to [`results/metrics.json`](results/metrics.json), along with the library versions used.
 
 The confusion matrix and the ROC curve below show CatBoost on the test rows. It classified 1,543 of the 1,607 customers who stayed correctly and missed 195 of the 393 who left.
 
